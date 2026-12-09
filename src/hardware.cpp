@@ -716,6 +716,12 @@ void HapticController::stopAll() {
 }
 
 void HapticController::emergencyStop() {
+    // SET_ROLE on an unconfigured board gets here before begin(): no driver
+    // is running yet and the mux has no bus to write to.
+    if (!_initialized) {
+        return;
+    }
+
     // Acquire I2C mutex - use longer timeout for emergency stop
     // If we can't acquire, proceed anyway (emergency takes priority)
     I2CMutexLock lock(_i2cMutex, pdMS_TO_TICKS(200));
