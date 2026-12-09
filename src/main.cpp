@@ -518,6 +518,8 @@ const char *motorCheckReply(bool secondary);
 BatteryLevel batteryLevelOf(bool secondary);
 void reconcileBatteryState();
 void applyLed();
+static void setLed(const RGBColor &color, LEDPattern pattern);
+void holdLed(const RGBColor &color, LEDPattern pattern, uint32_t durationMs);
 
 // =============================================================================
 // ROLE CONFIGURATION WAIT
@@ -817,12 +819,12 @@ void setup()
 
     if (hardwareReady)
     {
-        led.setPattern(Colors::CYAN, LEDPattern::BLINK_CONNECT);
+        setLed(Colors::CYAN, LEDPattern::BLINK_CONNECT);
         Serial.println(F("[SUCCESS] Hardware initialization complete"));
     }
     else
     {
-        led.setPattern(Colors::RED, LEDPattern::BLINK_SLOW);
+        setLed(Colors::RED, LEDPattern::BLINK_SLOW);
         Serial.println(F("[WARNING] Some hardware initialization failed"));
     }
 
@@ -837,12 +839,12 @@ void setup()
     if (bleReady)
     {
         // Start in IDLE state with breathing blue LED
-        led.setPattern(Colors::BLUE, LEDPattern::BREATHE_SLOW);
+        setLed(Colors::BLUE, LEDPattern::BREATHE_SLOW);
         Serial.println(F("[SUCCESS] BLE initialization complete"));
     }
     else
     {
-        led.setPattern(Colors::RED, LEDPattern::BLINK_SLOW);
+        setLed(Colors::RED, LEDPattern::BLINK_SLOW);
         Serial.println(F("[FAILURE] BLE initialization failed"));
     }
 
@@ -1633,14 +1635,10 @@ bool initializeHardware()
             Serial.printf("[WARN] Motor check: %u/%u motors responded - check JST connections\n",
                           motorsPresent, MAX_ACTUATORS);
             // Double-blink red long enough to be seen before connection
-            // status colors take over the LED
-            led.setPattern(Colors::RED, LEDPattern::DOUBLE_BLINK);
-            uint32_t errorUntil = millis() + 5000;
-            while (millis() < errorUntil)
-            {
-                led.update();
-                delay(10);
-            }
+            // status colors take over the LED. Held, not waited out: boot
+            // goes on, so [READY] isn't 5 s late on a glove with a motor
+            // unplugged.
+            holdLed(Colors::RED, LEDPattern::DOUBLE_BLINK, 5000);
         }
         applyMotorPresenceToTherapy();
 #endif // BOARD_PENTABUZZER_ESP32S3
@@ -3620,7 +3618,26 @@ void onTxStamped(TxStampKind kind, uint32_t seqId, uint64_t txTimeUs)
  * their color: they're brief or more urgent. A critical battery is red urgent
  * blink in every state. Orange slow blink stays "no role configured".
  */
-// During a debug flash, update what the flash restores instead of the LED
+/**
+ * @brief Show a pattern for durationMs, then go back to whatever the LED
+ *        would be showing by then.
+ *
+ * Shares the debug flash's save and restore: setLed() calls made meanwhile
+ * change what comes back, and loop() restores it.
+ */
+void holdLed(const RGBColor &color, LEDPattern pattern, uint32_t durationMs)
+{
+    if (!debugFlashActive)
+    {
+        savedLedColor = led.getColor();
+        savedLedPattern = led.getPattern();
+    }
+    led.setPattern(color, pattern);
+    debugFlashEndTime = millis() + durationMs;
+    debugFlashActive = true;
+}
+
+// During a debug flash or held pattern, update what it restores instead of the LED
 static void setLed(const RGBColor &color, LEDPattern pattern)
 {
     if (debugFlashActive)
