@@ -7,6 +7,8 @@
 
 void PowerController::cutDrivers() {}
 
+void PowerController::holdWhileSwitchOff() {}
+
 void PowerController::begin() {}
 
 bool PowerController::powerOffRequested() {

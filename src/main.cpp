@@ -746,6 +746,9 @@ void setup()
     // Before the serial wait below: a motor left on by a crash must not run through it
     power.cutDrivers();
 
+    // v3: a boot with the power switch off stops here until the supply is cut
+    power.holdWhileSwitchOff();
+
 #if defined(BOARD_BLUEBUZZAH_NRF52)
     // Configure USB device descriptors (must be before Serial.begin).
     // The ESP32-S3 hardware USB-CDC has fixed descriptors, so this is nRF-only.

@@ -23,6 +23,15 @@ public:
      */
     void cutDrivers();
 
+    /**
+     * Block while the power switch reads off (v3); no-op on nRF. Call right
+     * after cutDrivers(), before anything is initialised: a boot with the
+     * switch off is the wake that follows enterDeepSleep(), and the 3.3 V
+     * supply is about to be cut. Returns at once on a normal power-on, and
+     * when the switch is slid back on before the cut.
+     */
+    void holdWhileSwitchOff();
+
     /** Configure power pins (v3); no-op on nRF. Call once in setup(). */
     void begin();
 
