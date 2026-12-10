@@ -132,15 +132,16 @@ public:
 
     /**
      * @brief Probe every port for a connected motor (boot + serial MOTOR_PRESENT).
-     * Runs LRA auto-calibration (MODE=7) per channel: cal must measure the
-     * motor's resonant back-EMF to converge, so an empty JST fails
-     * (DIAG_RESULT set). Prints PRESENT / NO MOTOR per port, restores the
-     * LRA open-loop run config, and stores the result (see isMotorPresent()
-     * and getMotorCheck()). A supply dip keeps the previous presence mask and
-     * sets every port's check to UNKNOWN; a busy bus changes neither.
-     * The result is a warning only: auto-cal can misreport a working motor.
-     * Blocking (up to ~2s per channel); stop therapy before calling.
-     * Populated motors buzz ~0.5s each; needs battery power.
+     * Buzzes each port briefly in the normal run config and compares the
+     * DRV2605 VBAT reading idle and driven: a motor draws current and dips
+     * the supply, an empty JST doesn't (isMotorSupplyDip()). Prints PRESENT /
+     * NO MOTOR per port and stores the result (see isMotorPresent() and
+     * getMotorCheck()). A chip reset under drive keeps the previous presence
+     * mask and sets every port's check to UNKNOWN; a busy bus or failed mux
+     * select makes only that port UNKNOWN.
+     * The result is a warning only: the dip is an indirect sign of a motor.
+     * Blocking (~0.4s per channel); stop therapy before calling.
+     * Every port is driven ~0.15s; needs battery power.
      * @return Number of motors detected
      */
     uint8_t probeMotorPresence();
@@ -160,7 +161,7 @@ public:
     }
 
     /**
-     * @brief Whether the last probeMotorPresence() saw a chip reset mid-cal
+     * @brief Whether the last probeMotorPresence() saw a chip reset mid-probe
      * (supply dip, e.g. USB-only power). When true the probe result was
      * discarded as unreliable and no motor-fault conclusion should be drawn.
      */

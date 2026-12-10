@@ -1606,17 +1606,18 @@ bool initializeHardware()
                       haptic.getEnabledCount(), MAX_ACTUATORS);
 
 #if defined(BOARD_PENTABUZZER_ESP32S3)
-        // Boot QA: detect unpopulated/broken motor ports (each present motor
-        // buzzes ~0.5s during the auto-cal probe). NOTE: needs battery power;
-        // a USB-only boot can misreport, but motors can't run then anyway.
-        // A warning only, never a fault: auto-cal can misreport a working
-        // motor. The per-port result goes to the app (INFO MOTP/MOTS) and
-        // decides only whether the thumb plays.
+        // Boot QA: detect unpopulated motor ports (each port is buzzed for
+        // ~0.15s and a motor shows as a dip in the supply reading). NOTE:
+        // needs battery power; a USB-only boot resets the drivers and the
+        // check is skipped, but motors can't run then anyway.
+        // A warning only, never a fault: the supply dip is an indirect sign
+        // of a motor. The per-port result goes to the app (INFO MOTP/MOTS)
+        // and decides only whether the thumb plays.
         // Warns by the per-finger rule the app shares (isMotorCheckProblem):
         // index to pinky OPEN or NODRIVER, or the thumb NODRIVER. An empty
         // thumb port (4-motor glove) and UNKNOWN never warn.
-        // v3 only: the auto-cal presence method is validated on this
-        // board's LRAs. On nRF v2 gloves the probe stays available via the
+        // v3 only: the supply-dip threshold is bench-measured on this
+        // board. On nRF v2 gloves the probe stays available via the
         // MOTOR_PRESENT serial command but never runs automatically at boot.
         uint8_t motorsPresent = haptic.probeMotorPresence();
         MotorCheck checks[MAX_ACTUATORS];

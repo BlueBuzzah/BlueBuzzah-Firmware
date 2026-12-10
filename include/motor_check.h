@@ -6,8 +6,8 @@
  * joined by commas: "OK,OK,OPEN,OPEN,OPEN". The SECONDARY sends its list to
  * the PRIMARY as MOTOR_STATUS:<tokens>; INFO reports both as MOTP / MOTS.
  *
- * The check is a warning only, never a fault: it relies on DRV2605 auto-
- * calibration, which can misreport a working motor.
+ * The check is a warning only, never a fault: it infers a motor from the
+ * supply dipping while the port is driven, which is not a direct measurement.
  *
  * Header-only with no Arduino dependencies, so native tests can include it.
  */
@@ -21,10 +21,22 @@
 
 enum class MotorCheck : uint8_t {
     OK,        // motor present
-    OPEN,      // auto-calibration failed: no motor seen on the port
+    OPEN,      // no supply dip while driven: no motor seen on the port
     NODRIVER,  // the port's DRV2605 never initialised
     UNKNOWN    // not checked, probe timed out, mux select failed, or supply dipped
 };
+
+// Smallest drop in the DRV2605 VBAT reading (22 mV per step), from the idle
+// median to the lowest reading while the port is driven, that counts as a
+// motor. Bench, two v3 gloves on USB near full charge: motors dropped 6
+// steps or more in 140 of 140 probes, empty ports 1 step or less in 60 of 60.
+// Set towards the empty-port side: a missed motor drops a real thumb from
+// the patterns, a phantom one only drives an empty port.
+constexpr uint8_t MOTOR_PRESENT_MIN_DIP = 3;
+
+inline bool isMotorSupplyDip(uint8_t idleMedian, uint8_t drivenMin) {
+    return idleMedian - drivenMin >= MOTOR_PRESENT_MIN_DIP;  // int arithmetic: a rise is negative
+}
 
 // Fingers every session plays, on both boards (index to pinky)
 constexpr uint8_t MOTOR_CHECK_BASE_FINGERS = 4;
