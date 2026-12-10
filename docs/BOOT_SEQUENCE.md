@@ -869,7 +869,7 @@ Boot errors are printed to serial as they happen; there is no separate error log
 |------|------|--------|
 | USB serial wait | Up to 3s (ends as soon as a serial host opens the port) | `setup()` |
 | Post-role delay | 500ms | `setup()` |
-| Motor presence probe (v3 only) | ~0.5s per motor (~2-5s) | `initializeHardware()` |
+| Motor presence probe (v3 only) | ~0.4s per motor (~2s) | `initializeHardware()` |
 | Motor check warning (v3, problem finger) | 5s | `initializeHardware()` |
 | SECONDARY identification | Up to 1s (`IDENTIFY_TIMEOUT_MS`) | BLE manager |
 | Initial clock sync | ~350ms cold (5 samples at 70ms), ~210ms warm (3 samples) | `config.h` |

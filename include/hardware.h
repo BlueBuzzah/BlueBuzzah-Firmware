@@ -137,8 +137,8 @@ public:
      * the supply, an empty JST doesn't (isMotorSupplyDip()). Prints PRESENT /
      * NO MOTOR per port and stores the result (see isMotorPresent() and
      * getMotorCheck()). A chip reset under drive keeps the previous presence
-     * mask and sets every port's check to UNKNOWN; a busy bus or failed mux
-     * select makes only that port UNKNOWN.
+     * mask and sets every port's check to UNKNOWN; a busy bus or failed register
+     * read makes only that port UNKNOWN.
      * The result is a warning only: the dip is an indirect sign of a motor.
      * Blocking (~0.4s per channel); stop therapy before calling.
      * Every port is driven ~0.15s; needs battery power.
@@ -269,7 +269,7 @@ private:
     bool _fingerActive[MAX_ACTUATORS];
     bool _fingerEnabled[MAX_ACTUATORS];
     uint8_t _motorPresentMask = 0;  // bit f set = probeMotorPresence found a motor
-    bool _lastProbeDipped = false;  // last probe saw a mid-cal chip reset (supply dip)
+    bool _lastProbeDipped = false;  // last probe saw a mid-probe chip reset (supply dip)
     MotorCheck _motorCheck[MAX_ACTUATORS];  // per-port probe verdict (UNKNOWN until probed)
     bool _initialized;
     int8_t _preSelectedFinger;  // Tracks which finger has mux channel pre-selected (-1 = none)

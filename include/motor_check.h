@@ -23,7 +23,7 @@ enum class MotorCheck : uint8_t {
     OK,        // motor present
     OPEN,      // no supply dip while driven: no motor seen on the port
     NODRIVER,  // the port's DRV2605 never initialised
-    UNKNOWN    // not checked, probe timed out, mux select failed, or supply dipped
+    UNKNOWN    // not checked, bus busy, register read failed, or supply dipped
 };
 
 // Smallest drop in the DRV2605 VBAT reading (22 mV per step), from the idle

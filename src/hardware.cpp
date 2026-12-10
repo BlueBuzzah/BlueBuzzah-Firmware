@@ -6,6 +6,8 @@
  */
 
 #include <algorithm>
+#include <array>
+#include <optional>
 #include "hardware.h"
 #include "drive_math.h"
 
@@ -486,10 +488,21 @@ uint8_t HapticController::probeMotorPresence() {
     constexpr uint32_t DRIVE_SAMPLE_GAP_MS = 6;
     constexpr uint32_t PORT_GAP_MS = 150;       // ring-down and rail recovery
 
+    auto reconfigure = [this](uint8_t finger) {
+        I2CMutexLock lock(_i2cMutex);
+        selectChannel(finger);
+        configureDRV2605(_drv[finger]);
+        _drv[finger].setRealtimeValue(0);
+        closeChannels();
+    };
+
     uint8_t mask = 0;
     MotorCheck checks[MAX_ACTUATORS];
     _lastProbeDipped = false;
     Serial.println(F("[DIAG] Motor presence probe (all ports)"));
+#if !defined(BOARD_PENTABUZZER_ESP32S3)
+    Serial.println(F("[DIAG] Note: the supply-dip threshold was measured on v3 only; treat these results as a hint"));
+#endif
     for (uint8_t f = 0; f < MAX_ACTUATORS; f++) {
 #if defined(BOARD_PENTABUZZER_ESP32S3)
         Serial.printf("[DIAG]   silk port %u (F%u): ", MOTOR_SILK_PORT(f), f);
@@ -502,24 +515,44 @@ uint8_t HapticController::probeMotorPresence() {
             continue;
         }
 
-        // One register read per lock, never held across a delay
-        auto readReg = [this, f](uint8_t reg, uint8_t& out) {
+        // One register read per lock, never held across a delay. Read over
+        // Wire directly: Adafruit's readRegister8 ignores the bus result and
+        // returns the register address on a failed read, which would pass
+        // for a very low VBAT sample.
+        auto readReg = [this, f](uint8_t reg) -> std::optional<uint8_t> {
             I2CMutexLock lock(_i2cMutex);
             if (!lock.acquired() || !selectChannel(f)) {
-                return false;
+                return std::nullopt;
             }
-            out = _drv[f].readRegister8(reg);
+            std::optional<uint8_t> value;
+            Wire.beginTransmission(static_cast<uint8_t>(DRV2605_ADDR));
+            Wire.write(reg);
+            if (Wire.endTransmission(false) == 0 &&
+                Wire.requestFrom(static_cast<uint8_t>(DRV2605_ADDR), static_cast<size_t>(1)) == 1) {
+                value = static_cast<uint8_t>(Wire.read());
+            }
             closeChannels();
-            return true;
+            return value;
         };
 
-        bool readsOk = true;
-        uint8_t idle[SAMPLES] = {};
+        // A chip still at power-on defaults from an earlier supply dip (the
+        // drivers share the battery rail, so one port's brownout resets them
+        // all) would fail the canary below with a healthy supply: restore
+        // its config before driving
+        std::optional<uint8_t> fb = readReg(DRV_REG_FEEDBACK);
+        bool readsOk = fb.has_value();
+        if (readsOk && (*fb & DRV_FB_N_ERM_LRA) == 0) {
+            reconfigure(f);
+        }
+
+        std::array<uint8_t, SAMPLES> idle = {};
         for (uint8_t i = 0; i < SAMPLES && readsOk; i++) {
-            readsOk = readReg(DRV2605_REG_VBAT, idle[i]);
+            const std::optional<uint8_t> sample = readReg(DRV2605_REG_VBAT);
+            readsOk = sample.has_value();
+            idle[i] = sample.value_or(0);
             delay(IDLE_SAMPLE_GAP_MS);
         }
-        std::sort(idle, idle + SAMPLES);
+        std::sort(idle.begin(), idle.end());
         const uint8_t idleMedian = idle[SAMPLES / 2];
 
         uint8_t drivenMin = 0xFF;
@@ -527,9 +560,9 @@ uint8_t HapticController::probeMotorPresence() {
         if (readsOk) {
             delay(DRIVE_SETTLE_MS);
             for (uint8_t i = 0; i < SAMPLES && readsOk; i++) {
-                uint8_t sample = 0xFF;
-                readsOk = readReg(DRV2605_REG_VBAT, sample);
-                drivenMin = std::min(drivenMin, sample);
+                const std::optional<uint8_t> sample = readReg(DRV2605_REG_VBAT);
+                readsOk = sample.has_value();
+                drivenMin = std::min(drivenMin, sample.value_or(0xFF));
                 delay(DRIVE_SAMPLE_GAP_MS);
             }
         }
@@ -546,21 +579,16 @@ uint8_t HapticController::probeMotorPresence() {
         // Brownout canary: configureDRV2605 set N_ERM_LRA (bit7); if it reads
         // back clear the chip hit POR under drive (supply dip, e.g. USB-only
         // power), came back in standby, and its VBAT samples mean nothing
-        uint8_t fb = 0;
-        readsOk = readReg(DRV_REG_FEEDBACK, fb) && readsOk;
+        fb = readReg(DRV_REG_FEEDBACK);
+        readsOk = fb.has_value() && readsOk;
 
         if (!readsOk) {
-            Serial.println(F("PROBE FAILED (I2C busy or mux select failed)"));
+            Serial.println(F("PROBE FAILED (I2C busy or read failed)"));
             checks[f] = MotorCheck::UNKNOWN;
-        } else if ((fb & DRV_FB_N_ERM_LRA) == 0) {
+        } else if ((*fb & DRV_FB_N_ERM_LRA) == 0) {
             Serial.println(F("SUPPLY DIP (chip reset mid-probe) - check battery"));
             checks[f] = MotorCheck::UNKNOWN;
             _lastProbeDipped = true;
-            I2CMutexLock lock(_i2cMutex);
-            selectChannel(f);
-            configureDRV2605(_drv[f]);
-            _drv[f].setRealtimeValue(0);
-            closeChannels();
         } else if (isMotorSupplyDip(idleMedian, drivenMin)) {
             Serial.printf("MOTOR PRESENT (supply dip %d)\n", idleMedian - drivenMin);
             checks[f] = MotorCheck::OK;
@@ -575,9 +603,13 @@ uint8_t HapticController::probeMotorPresence() {
         // Supply sagged far enough to reset a chip: every verdict this pass
         // is suspect. Keep the previous mask instead of committing garbage,
         // and report every port as unknown.
+        // The dip reset every chip on the rail, so restore them all.
         Serial.println(F("[DIAG] presence probe UNRELIABLE (supply dip) - results discarded"));
         for (uint8_t f = 0; f < MAX_ACTUATORS; f++) {
             _motorCheck[f] = MotorCheck::UNKNOWN;
+            if (_fingerEnabled[f]) {
+                reconfigure(f);
+            }
         }
         return getMotorPresentCount();
     }

@@ -1627,7 +1627,7 @@ bool initializeHardware()
         }
         if (haptic.lastProbeSupplyDipped())
         {
-            // USB-only bench boot: cal drive browned the chips out, so the
+            // USB-only bench boot: the probe drive browned the chips out, so the
             // verdicts are garbage. Don't alarm on healthy hardware.
             Serial.println(F("[WARN] Motor check skipped: supply dipped during probe (USB-only power?)"));
         }
@@ -3982,7 +3982,7 @@ void handleSerialCommand(const char *command)
             stateMachine.transition(StateTrigger::STOPPED);
         }
         safeMotorShutdown();
-        LoopWatchdogPause watchdogPause;  // up to 2s per port
+        LoopWatchdogPause watchdogPause;  // ~0.4s per port
         haptic.probeMotorPresence();  // refreshes the motor check (INFO MOTP on v3); patterns keep the boot thumb decision
 #if defined(BOARD_PENTABUZZER_ESP32S3)
         if (deviceRole == DeviceRole::SECONDARY && ble.isPrimaryConnected())
