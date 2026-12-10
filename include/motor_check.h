@@ -30,8 +30,9 @@ enum class MotorCheck : uint8_t {
 // median to the lowest reading while the port is driven, that counts as a
 // motor. Bench, two v3 gloves on USB near full charge: motors dropped 6
 // steps or more in 140 of 140 probes, empty ports 1 step or less in 60 of 60.
-// Set towards the empty-port side: a missed motor drops a real thumb from
-// the patterns, a phantom one only drives an empty port.
+// Both mistakes cost something: a missed thumb is left out of the patterns,
+// a phantom one puts a 4-motor glove on 5-finger patterns. 3 sits clear of
+// both clusters (empty ports almost always read 0, motors 6 to 8).
 constexpr uint8_t MOTOR_PRESENT_MIN_DIP = 3;
 
 inline bool isMotorSupplyDip(uint8_t idleMedian, uint8_t drivenMin) {

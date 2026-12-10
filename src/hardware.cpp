@@ -533,7 +533,15 @@ uint8_t HapticController::probeMotorPresence() {
                 delay(DRIVE_SAMPLE_GAP_MS);
             }
         }
-        deactivate(f);  // whatever happened above, the motor ends off
+        if (deactivate(f) != Result::OK) {
+            // The motor must end off whatever happened above: write RTP 0
+            // even without the lock (same policy as emergencyStop)
+            I2CMutexLock lock(_i2cMutex);
+            selectChannel(f);
+            _drv[f].setRealtimeValue(0);
+            closeChannels();
+            _fingerActive[f] = false;
+        }
 
         // Brownout canary: configureDRV2605 set N_ERM_LRA (bit7); if it reads
         // back clear the chip hit POR under drive (supply dip, e.g. USB-only
