@@ -8,7 +8,11 @@
  * deep sleeps. About 2 s after the slide an RC delay disables the 3.3 V
  * regulator, so the board is then fully off (not sleeping). Sliding the switch
  * on powers it up through a normal boot. The ext1 wake on GPIO3 HIGH only
- * covers a quick off-on flip before the cut.
+ * covers a quick off-on flip before the cut. On real boards that wake also
+ * fires right after the sleep starts, with GPIO3 reading low again by the
+ * time the firmware runs, so setup() calls holdWhileSwitchOff() before it
+ * initialises anything: without it the glove re-ran its whole boot, motor
+ * check buzz included, in the time left before the cut.
  *
  * GPIO1 is the shared EN pin of all five DRV2605s, the TCA9548A reset and the
  * LED rail switch. The DRV2605s run directly from VBat; the LED has power only
@@ -27,6 +31,24 @@
 void PowerController::cutDrivers() {
     pinMode(ENABLE_PIN_OVERRIDE, OUTPUT);
     digitalWrite(ENABLE_PIN_OVERRIDE, LOW);
+}
+
+void PowerController::holdWhileSwitchOff() {
+    // After a switch wake the level isn't trusted until it has stayed on
+    // this long: the wake itself fires while the switch is off
+    constexpr uint32_t STABLE_ON_MS = 500;
+
+    pinMode(POWER_SWITCH_PIN_OVERRIDE, INPUT);
+    const bool wokeBySwitch = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
+    uint32_t onSince = millis();
+    while (true) {
+        if (powerOffRequested()) {
+            onSince = millis();  // off: wait here for the supply cut, or for switch-on
+        } else if (!wokeBySwitch || millis() - onSince >= STABLE_ON_MS) {
+            return;
+        }
+        delay(10);
+    }
 }
 
 void PowerController::begin() {
