@@ -189,6 +189,18 @@ void test_therapyFingerCount_v3_addsThumbWhenPresent(void) {
 
 #endif
 
+
+void test_supply_dip_threshold(void) {
+    // Bench readings: motors dropped 6 steps or more, empty ports at most 1
+    TEST_ASSERT_TRUE(isMotorSupplyDip(193, 187));
+    TEST_ASSERT_TRUE(isMotorSupplyDip(190, 187));   // exactly the threshold
+    TEST_ASSERT_FALSE(isMotorSupplyDip(190, 188));
+    TEST_ASSERT_FALSE(isMotorSupplyDip(194, 193));  // empty-port noise
+    TEST_ASSERT_FALSE(isMotorSupplyDip(190, 190));
+    TEST_ASSERT_FALSE(isMotorSupplyDip(188, 190));  // a rise is not a dip
+    TEST_ASSERT_FALSE(isMotorSupplyDip(2, 255));    // no driven sample taken
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_token_text);
@@ -208,6 +220,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_problem_base_fingers);
     RUN_TEST(test_problem_thumb);
     RUN_TEST(test_count_problems);
+    RUN_TEST(test_supply_dip_threshold);
 #if defined(BOARD_BLUEBUZZAH_NRF52)
     RUN_TEST(test_therapyFingerCount_v2_isAlwaysFour);
 #else

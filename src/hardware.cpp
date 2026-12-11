@@ -5,6 +5,9 @@
  * @platform Adafruit Feather nRF52840 Express
  */
 
+#include <algorithm>
+#include <array>
+#include <optional>
 #include "hardware.h"
 #include "drive_math.h"
 
@@ -469,28 +472,37 @@ void HapticController::diagSweep() {
 }
 
 uint8_t HapticController::probeMotorPresence() {
-    // Presence detection via LRA auto-calibration (MODE=0x07): calibration
-    // locks onto the LRA's resonance using measured back-EMF, which requires
-    // a physically attached motor - an empty JST cannot converge and fails
-    // (DIAG_RESULT set). The ERM diagnostics route (MODE=0x06) was tried
-    // first and rejected: its back-EMF stage expects a DC motor, so attached
-    // LRAs failed identically to open ports (STATUS=0xEC on everything).
-    // Full LRA open-loop config is restored afterward; the cal coefficients
-    // it writes are ignored in open-loop mode. Populated motors buzz
-    // noticeably (~0.5s each) during the probe.
-    constexpr uint8_t DRV_STATUS_DIAG_RESULT = 0x08;  // STATUS bit3: 1 = cal failed
-    constexpr uint32_t DIAG_GO_TIMEOUT_MS = 2000;     // auto-cal can run ~1.2s
-    constexpr uint8_t DRV_FB_LRA_DEFAULTS = 0xB6;     // LRA + stock brake/loop/BEMF gains
-    constexpr uint8_t DRV_RATEDV_2V0_250HZ = 0x50;    // ~2.0Vrms rated at 250Hz LRA
-    constexpr uint8_t DRV_ODCLAMP_2V5 = 118;          // 2.5V clamp (matches run config)
-    constexpr uint8_t DRV_CTRL1_DRIVETIME_250HZ = 0x8F;  // DRIVE_TIME=15 = half-period of 250Hz
-    constexpr uint8_t DRV_REG_CONTROL3 = 0x1D;
-    constexpr uint8_t DRV_CTRL3_POR = 0xA0;           // closed-loop for calibration
+    // Presence by supply dip: a driven motor draws enough current to pull
+    // the chip's VBAT reading down, an empty port draws none. Each port is
+    // read idle, buzzed briefly at full amplitude in the normal run config,
+    // and read again; the lowest driven reading is compared with the idle
+    // median (see isMotorSupplyDip() for the threshold and bench numbers).
+    // The chip refreshes VBAT only now and then, so most driven samples
+    // still show the idle value: the minimum is the signal, not the median.
+    // DRV2605 auto-calibration (MODE=7) and diagnostics (MODE=6) were both
+    // rejected: neither tells a working motor from an empty port on the
+    // wide-band LRAs these gloves use.
+    constexpr uint8_t SAMPLES = 16;
+    constexpr uint32_t IDLE_SAMPLE_GAP_MS = 2;
+    constexpr uint32_t DRIVE_SETTLE_MS = 50;    // motor and rail settle before sampling
+    constexpr uint32_t DRIVE_SAMPLE_GAP_MS = 6;
+    constexpr uint32_t PORT_GAP_MS = 150;       // ring-down and rail recovery
+
+    auto reconfigure = [this](uint8_t finger) {
+        I2CMutexLock lock(_i2cMutex);
+        selectChannel(finger);
+        configureDRV2605(_drv[finger]);
+        _drv[finger].setRealtimeValue(0);
+        closeChannels();
+    };
 
     uint8_t mask = 0;
     MotorCheck checks[MAX_ACTUATORS];
     _lastProbeDipped = false;
     Serial.println(F("[DIAG] Motor presence probe (all ports)"));
+#if !defined(BOARD_PENTABUZZER_ESP32S3)
+    Serial.println(F("[DIAG] Note: the supply-dip threshold was measured on v3 only; treat these results as a hint"));
+#endif
     for (uint8_t f = 0; f < MAX_ACTUATORS; f++) {
 #if defined(BOARD_PENTABUZZER_ESP32S3)
         Serial.printf("[DIAG]   silk port %u (F%u): ", MOTOR_SILK_PORT(f), f);
@@ -503,103 +515,101 @@ uint8_t HapticController::probeMotorPresence() {
             continue;
         }
 
-        // Kick off diagnostics in ERM mode
-        {
+        // One register read per lock, never held across a delay. Read over
+        // Wire directly: Adafruit's readRegister8 ignores the bus result and
+        // returns the register address on a failed read, which would pass
+        // for a very low VBAT sample.
+        auto readReg = [this, f](uint8_t reg) -> std::optional<uint8_t> {
             I2CMutexLock lock(_i2cMutex);
-            if (!lock.acquired()) {
-                Serial.println(F("bus busy, probe aborted"));
-                return getMotorPresentCount();  // keep previous result
+            if (!lock.acquired() || !selectChannel(f)) {
+                return std::nullopt;
             }
-            if (!selectChannel(f)) {
-                Serial.println(F("MUX SELECT FAILED"));
-                checks[f] = MotorCheck::UNKNOWN;
-                continue;
-            }
-            // Configure for closed-loop LRA auto-calibration
-            _drv[f].writeRegister8(DRV_REG_FEEDBACK, DRV_FB_LRA_DEFAULTS);
-            _drv[f].writeRegister8(DRV2605_REG_RATEDV, DRV_RATEDV_2V0_250HZ);
-            _drv[f].writeRegister8(DRV2605_REG_CLAMPV, DRV_ODCLAMP_2V5);
-            _drv[f].writeRegister8(DRV2605_REG_CONTROL1, DRV_CTRL1_DRIVETIME_250HZ);
-            _drv[f].writeRegister8(DRV_REG_CONTROL3, DRV_CTRL3_POR);
-            _drv[f].writeRegister8(DRV2605_REG_MODE, DRV2605_MODE_AUTOCAL);
-            _drv[f].writeRegister8(DRV2605_REG_GO, 1);
-            closeChannels();
-        }
-
-        // Poll until GO self-clears (mutex per transaction, never across delays)
-        bool done = false;
-        bool dipped = false;
-        uint8_t status = 0;
-        uint32_t start = millis();
-        while (millis() - start < DIAG_GO_TIMEOUT_MS) {
-            delay(10);
-            I2CMutexLock lock(_i2cMutex);
-            if (!lock.acquired()) continue;
-            selectChannel(f);
-            if ((_drv[f].readRegister8(DRV2605_REG_GO) & 0x01) == 0) {
-                status = _drv[f].readRegister8(DRV2605_REG_STATUS);
-                // Brownout canary: we wrote FEEDBACK with N_ERM_LRA (bit7)
-                // set before GO; if it reads back clear the chip hit POR
-                // mid-cal (supply dip, e.g. USB-only power) and STATUS is
-                // POR garbage that would fake a PRESENT verdict
-                uint8_t fb = _drv[f].readRegister8(DRV_REG_FEEDBACK);
-                dipped = (fb & DRV_FB_N_ERM_LRA) == 0;
-                done = true;
+            std::optional<uint8_t> value;
+            Wire.beginTransmission(static_cast<uint8_t>(DRV2605_ADDR));
+            Wire.write(reg);
+            if (Wire.endTransmission(false) == 0 &&
+                Wire.requestFrom(static_cast<uint8_t>(DRV2605_ADDR), static_cast<size_t>(1)) == 1) {
+                value = static_cast<uint8_t>(Wire.read());
             }
             closeChannels();
-            if (done) break;
+            return value;
+        };
+
+        // A chip still at power-on defaults from an earlier supply dip (the
+        // drivers share the battery rail, so one port's brownout resets them
+        // all) would fail the canary below with a healthy supply: restore
+        // its config before driving
+        std::optional<uint8_t> fb = readReg(DRV_REG_FEEDBACK);
+        bool readsOk = fb.has_value();
+        if (readsOk && (*fb & DRV_FB_N_ERM_LRA) == 0) {
+            reconfigure(f);
         }
 
-        // Restore LRA open-loop config regardless of outcome (proceed-anyway
-        // on mutex timeout - same policy as emergencyStop)
-        {
+        std::array<uint8_t, SAMPLES> idle = {};
+        for (uint8_t i = 0; i < SAMPLES && readsOk; i++) {
+            const std::optional<uint8_t> sample = readReg(DRV2605_REG_VBAT);
+            readsOk = sample.has_value();
+            idle[i] = sample.value_or(0);
+            delay(IDLE_SAMPLE_GAP_MS);
+        }
+        std::sort(idle.begin(), idle.end());
+        const uint8_t idleMedian = idle[SAMPLES / 2];
+
+        uint8_t drivenMin = 0xFF;
+        readsOk = readsOk && activate(f, MAX_AMPLITUDE) == Result::OK;
+        if (readsOk) {
+            delay(DRIVE_SETTLE_MS);
+            for (uint8_t i = 0; i < SAMPLES && readsOk; i++) {
+                const std::optional<uint8_t> sample = readReg(DRV2605_REG_VBAT);
+                readsOk = sample.has_value();
+                drivenMin = std::min(drivenMin, sample.value_or(0xFF));
+                delay(DRIVE_SAMPLE_GAP_MS);
+            }
+        }
+        if (deactivate(f) != Result::OK) {
+            // The motor must end off whatever happened above: write RTP 0
+            // even without the lock (same policy as emergencyStop)
             I2CMutexLock lock(_i2cMutex);
             selectChannel(f);
-            configureDRV2605(_drv[f]);
             _drv[f].setRealtimeValue(0);
             closeChannels();
+            _fingerActive[f] = false;
         }
 
-        if (!done) {
-            // Discriminate "diag never finished" (GO=0x01, STATUS has valid
-            // device ID 0xE0 in bits 7:5) from "I2C reads failing" (0xFF/0x00)
-            uint8_t rawGo = 0xAA, rawStatus = 0xAA, rawFb = 0xAA;
-            {
-                I2CMutexLock lock(_i2cMutex);
-                if (lock.acquired() && selectChannel(f)) {
-                    rawGo = _drv[f].readRegister8(DRV2605_REG_GO);
-                    rawStatus = _drv[f].readRegister8(DRV2605_REG_STATUS);
-                    rawFb = _drv[f].readRegister8(DRV_REG_FEEDBACK);
-                    closeChannels();
-                }
-            }
-            Serial.printf("PROBE TIMEOUT (raw GO=0x%02X STATUS=0x%02X FB=0x%02X)\n",
-                          rawGo, rawStatus, rawFb);
+        // Brownout canary: configureDRV2605 set N_ERM_LRA (bit7); if it reads
+        // back clear the chip hit POR under drive (supply dip, e.g. USB-only
+        // power), came back in standby, and its VBAT samples mean nothing
+        fb = readReg(DRV_REG_FEEDBACK);
+        readsOk = fb.has_value() && readsOk;
+
+        if (!readsOk) {
+            Serial.println(F("PROBE FAILED (I2C busy or read failed)"));
             checks[f] = MotorCheck::UNKNOWN;
-            if (rawFb != 0xAA && (rawFb & DRV_FB_N_ERM_LRA) == 0) {
-                _lastProbeDipped = true;
-            }
-        } else if (dipped) {
-            Serial.printf("SUPPLY DIP (chip reset mid-probe, STATUS=0x%02X) - check battery\n",
-                          status);
+        } else if ((*fb & DRV_FB_N_ERM_LRA) == 0) {
+            Serial.println(F("SUPPLY DIP (chip reset mid-probe) - check battery"));
             checks[f] = MotorCheck::UNKNOWN;
             _lastProbeDipped = true;
-        } else if (status & DRV_STATUS_DIAG_RESULT) {
-            Serial.printf("NO MOTOR (open load, STATUS=0x%02X)\n", status);
-            checks[f] = MotorCheck::OPEN;
-        } else {
-            Serial.printf("MOTOR PRESENT (STATUS=0x%02X)\n", status);
+        } else if (isMotorSupplyDip(idleMedian, drivenMin)) {
+            Serial.printf("MOTOR PRESENT (supply dip %d)\n", idleMedian - drivenMin);
             checks[f] = MotorCheck::OK;
             mask |= static_cast<uint8_t>(1u << f);
+        } else {
+            Serial.printf("NO MOTOR (supply dip %d)\n", idleMedian - drivenMin);
+            checks[f] = MotorCheck::OPEN;
         }
+        delay(PORT_GAP_MS);
     }
     if (_lastProbeDipped) {
-        // Supply sagged under cal drive: every verdict this pass is suspect.
-        // Keep the previous mask instead of committing garbage, and report
-        // every port as unknown.
+        // Supply sagged far enough to reset a chip: every verdict this pass
+        // is suspect. Keep the previous mask instead of committing garbage,
+        // and report every port as unknown.
+        // The dip reset every chip on the rail, so restore them all.
         Serial.println(F("[DIAG] presence probe UNRELIABLE (supply dip) - results discarded"));
         for (uint8_t f = 0; f < MAX_ACTUATORS; f++) {
             _motorCheck[f] = MotorCheck::UNKNOWN;
+            if (_fingerEnabled[f]) {
+                reconfigure(f);
+            }
         }
         return getMotorPresentCount();
     }

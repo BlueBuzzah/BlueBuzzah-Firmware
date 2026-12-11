@@ -76,10 +76,11 @@ The BlueBuzzah boot sequence (`setup()` in `src/main.cpp`) initializes the LED, 
 ## Hardware Initialization Phase (BlueBuzzah v3 Only, Both Roles, Before BLE)
 
 On BlueBuzzah v3 boards, before either role's BLE sequence begins,
-`initializeHardware()` runs a **motor presence probe**: each DRV2605 channel
-performs LRA auto-calibration, which can only converge with a motor
-physically attached. Expect each populated motor to buzz ~0.5s at every boot
-(~2-5s total) — this doubles as a power-on self-test. On nRF52 (v2) gloves
+`initializeHardware()` runs a **motor presence probe**: each port is buzzed
+for ~0.15s while the firmware watches the DRV2605's supply reading, which
+dips only when a motor is drawing current. Expect each populated motor to
+buzz briefly at every boot (~2s total) — this doubles as a power-on
+self-test. On nRF52 (v2) gloves
 the probe never runs at boot; it is available on demand via the
 `MOTOR_PRESENT` serial command.
 
@@ -87,7 +88,7 @@ the probe never runs at boot; it is available on demand via the
   port), `NODRIVER` (the port's DRV2605 never initialized) or `UNKNOWN`. The
   app reads them as `INFO` `MOTP` (this glove) and `MOTS` (the SECONDARY,
   which sends its list as `MOTOR_STATUS:<tokens>`).
-- It's a **warning, never a fault**: auto-calibration can misreport a working
+- It's a **warning, never a fault**: the supply dip is an indirect sign of a
   motor. It warns when any of index to pinky reads `OPEN` or `NODRIVER`, or
   the thumb reads `NODRIVER`: `[WARN] Motor check: <n>/5 motors responded -
   check JST connections` on serial and a red double-blink LED for 5 seconds,
@@ -868,7 +869,7 @@ Boot errors are printed to serial as they happen; there is no separate error log
 |------|------|--------|
 | USB serial wait | Up to 3s (ends as soon as a serial host opens the port) | `setup()` |
 | Post-role delay | 500ms | `setup()` |
-| Motor presence probe (v3 only) | ~0.5s per motor (~2-5s) | `initializeHardware()` |
+| Motor presence probe (v3 only) | ~0.4s per motor (~2s) | `initializeHardware()` |
 | Motor check warning (v3, problem finger) | 5s | `initializeHardware()` |
 | SECONDARY identification | Up to 1s (`IDENTIFY_TIMEOUT_MS`) | BLE manager |
 | Initial clock sync | ~350ms cold (5 samples at 70ms), ~210ms warm (3 samples) | `config.h` |

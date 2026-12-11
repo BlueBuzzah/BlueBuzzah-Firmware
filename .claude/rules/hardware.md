@@ -56,10 +56,12 @@ Different I2C paths need different settling times:
 - QA over serial: `MOTOR_DIAG` (buzz all channels + brownout canary),
   `MOTOR_TEST:<n>` (one finger, 2 s), `MOTOR_PRESENT` (per-port open-load
   probe). DRV2605 built-in diagnostics (MODE=6) are NOT valid for our LRAs —
-  verified: attached LRAs fail identically to open ports. `MOTOR_PRESENT`
-  instead runs LRA auto-calibration (MODE=7) per channel, which can only
-  converge with a motor attached, then restores the open-loop run config.
-  Needs battery power; populated motors buzz ~0.5s each.
+  verified: attached LRAs fail identically to open ports. LRA
+  auto-calibration (MODE=7) is not valid either: it fails working motors at
+  rates that differ per motor (0 to 100% on the bench). `MOTOR_PRESENT`
+  instead buzzes each port ~0.15s in the run config and looks for a dip in
+  the chip's VBAT reading (`isMotorSupplyDip()` in `motor_check.h`).
+  Needs battery power.
 
 ## Retry Logic
 

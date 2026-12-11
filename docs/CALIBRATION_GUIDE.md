@@ -831,7 +831,7 @@ assembled glove. Stop any running session first (they do it automatically).
 | --- | --- |
 | `MOTOR_DIAG` | Buzzes every channel alone (600 ms, full amplitude) and checks a per-chip reset canary afterward. `*** CHIP RESET` means the supply dipped mid-drive — check the battery (missing, discharged, or miswired). |
 | `MOTOR_TEST:<n>` | Drives finger `n` (`0`–`3` on v2, `0`–`4` on v3; 0 = index) for 2 s and prints the mux channel it used on v2, or the silk port on v3. Finger N is channel 3 − N on v2 and 4 − N on v3, so `MOTOR_TEST:0` drives the index finger on channel 3 or 4. |
-| `MOTOR_PRESENT` | Open-load probe: runs LRA auto-calibration per channel (each present motor buzzes ~0.5 s) and prints `MOTOR PRESENT` / `NO MOTOR` per finger, with its channel on v2 or its silk port on v3. On v3 it also refreshes the boot motor check (`INFO` `MOTP`, and `MOTS` via `MOTOR_STATUS` on a linked SECONDARY); session patterns keep the boot thumb decision. Runs automatically at every v3 boot; needs battery power (`SUPPLY DIP` output means the results were discarded). |
+| `MOTOR_PRESENT` | Open-load probe: buzzes each port for ~0.15 s, looks for a dip in the DRV2605 supply reading, and prints `MOTOR PRESENT` / `NO MOTOR` per finger, with its channel on v2 or its silk port on v3. On v3 it also refreshes the boot motor check (`INFO` `MOTP`, and `MOTS` via `MOTOR_STATUS` on a linked SECONDARY); session patterns keep the boot thumb decision. Runs automatically at every v3 boot; needs battery power (`SUPPLY DIP` output means the results were discarded). |
 
 Wiring facts:
 
@@ -845,8 +845,8 @@ Wiring facts:
   this firmware's open-loop LRA configuration; the operator feeling each buzz
   is the actuator test. A channel that never buzzes with a good battery is an
   open circuit (unplugged JST or broken LRA lead). `MOTOR_PRESENT` detects
-  the same condition electrically via LRA auto-calibration (MODE=7), which
-  cannot converge on an open port.
+  the same condition electrically: a driven motor dips the DRV2605's supply
+  reading and an open port doesn't.
 - At boot, the presence probe runs as the motor check. It decides only
   whether the thumb plays: session patterns always use index to pinky, plus
   the thumb when the PRIMARY's check found it, so a 4-tactor glove runs
